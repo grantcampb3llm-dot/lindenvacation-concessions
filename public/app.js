@@ -65,7 +65,8 @@ function forecast(G){
  const rows=S.items.map(it=>{
   let sw=0,sx=0,obs=[],nEff=0,ever=0;
   for(const h of hist){const q=+(h.sales[it.id]||0);if(q>0)ever++;
-   const nv=q/(ctx(h)*itemW(it.cat,h));const s=sim(h,G);sw+=s;sx+=s*nv;obs.push([nv,s]);nEff+=s/5.5}
+   const den=ctx(h)*itemW(it.cat,h);if(!(den>0))continue;
+   const nv=q/den;const s=sim(h,G);sw+=s;sx+=s*nv;obs.push([nv,s]);nEff+=s/5.5}
   const k=2,prior=+it.prior||0;const base=(sx+k*prior)/(sw+k);
   const pred=base*cG*itemW(it.cat,G)*(adj[it.id]||1);
   let cv=0;if(obs.length>1){const m=sx/sw||0;const v=obs.reduce((a,[x,s])=>a+s*(x-m)**2,0)/sw;cv=m>0?Math.sqrt(v)/m:1}
@@ -91,11 +92,12 @@ function pDate(s){s=String(s||'').trim();let m;const p=n=>String(n).padStart(2,'
  if(m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))return m[1]+'-'+p(m[2])+'-'+p(m[3]);
  if(m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/)){let y=+m[3];if(y<100)y+=2000;return y+'-'+p(m[1])+'-'+p(m[2])}
  if((m=s.match(/([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/i))&&MON[m[1].toLowerCase()])return m[3]+'-'+p(MON[m[1].toLowerCase()])+'-'+p(m[2]);return null}
-function pTime(s){s=String(s||'').trim();const m=s.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]\.?m\.?)?/i);if(!m)return null;let h=+m[1];
- if(m[3]){const pm=/p/i.test(m[3]);if(pm&&h<12)h+=12;if(!pm&&h===12)h=0}if(h>23)return null;return String(h).padStart(2,'0')+':'+m[2]}
+function pTime(s,assumePM){s=String(s||'').trim();const m=s.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]\.?m\.?)?/i);if(!m)return null;let h=+m[1];
+ if(m[3]){const pm=/p/i.test(m[3]);if(pm&&h<12)h+=12;if(!pm&&h===12)h=0}else if(assumePM&&h>=1&&h<=11)h+=12;if(h>23)return null;return String(h).padStart(2,'0')+':'+m[2]}
 const col=(hdr,...names)=>{const H=hdr.map(h=>h.trim().toLowerCase());for(const n of names){const i=H.indexOf(n);if(i>=0)return i}for(const n of names){const i=H.findIndex(h=>h.includes(n));if(i>=0)return i}return -1};
 const fit=(s,list,def)=>{const v=String(s||'').trim().toLowerCase();if(!v)return def;return list.find(x=>x.toLowerCase()===v)||list.find(x=>v.includes(x.toLowerCase()))||def};
-const gid=g=>(g.date+'_'+g.sport+'_'+g.level+'_'+(g.start||'')).replace(/[^A-Za-z0-9_-]/g,'');
+const genderOf=s=>/\bgirls\b/i.test(s||'')?'girls':/\bboys\b/i.test(s||'')?'boys':'';
+const gid=g=>{const x=genderOf(g.team||g.opponent);return (g.date+'_'+g.sport+'_'+g.level+'_'+(g.start||'')+(x?'_'+x:'')).replace(/[^A-Za-z0-9_-]/g,'')};
 function levelOf(s){s=String(s||'');if(/middle school|\bms\b/i.test(s))return'Middle School';if(/junior varsity|\bjv\b/i.test(s))return'JV';if(/fresh/i.test(s))return'Freshman';return fit(s,Object.keys(st().levels),'Varsity')}
 
 function matchItem(name,pp){const n=norm(name),n2=norm(name+' '+(pp||''));
@@ -111,7 +113,8 @@ async function importSales(rows){
  const tot={},unknown={};let matched=0,outside=0,total=0;
  for(const r of rows.slice(1)){const d=pDate(r[iD]);const t=pTime(iT>=0?r[iT]:r[iD]);const q=parseFloat(String(r[iQ]??'').replace(/[^0-9.-]/g,''));if(!d||!t||!isFinite(q))continue;total++;
   const ts=new Date(d+'T'+t).getTime();const c=win.filter(w=>ts>=w.a&&ts<=w.b);if(!c.length){outside++;continue}
-  c.sort((x,y)=>Math.abs(ts-x.st)-Math.abs(ts-y.st));const name=String(r[iI]||'').trim();const it=matchItem(name,iP>=0?r[iP]:'');
+  const dist=w=>{const s0=w.st,e0=gEnd(w.g).getTime();return ts>=s0&&ts<=e0?0:Math.min(Math.abs(ts-s0),Math.abs(ts-e0))};
+  c.sort((x,y)=>dist(x)-dist(y)||Math.abs(ts-x.st)-Math.abs(ts-y.st));const name=String(r[iI]||'').trim();const it=matchItem(name,iP>=0?r[iP]:'');
   if(!it){unknown[name]=(unknown[name]||0)+q;continue}
   const id=c[0].g.id;tot[id]??={};tot[id][it.id]=(tot[id][it.id]||0)+q;matched++}
  ui.unknown=unknown;
@@ -129,9 +132,12 @@ async function importSchedule(rows){
   const team=String(r[iS]||'');const sport=fit(team.split(' - ')[0],Object.keys(s.sports),'');if(!sport){skipped++;continue}
   const lvlSrc=iL>=0?r[iL]:team.split(' - ').slice(1).join(' ');
   const tagSrc=iG>=0?String(r[iG]||''):'';
-  const g={date,sport,level:levelOf(lvlSrc),start:(iT>=0&&pTime(r[iT]))||'18:00',end:(iE>=0&&pTime(r[iE]))||'',opponent:iO>=0?String(r[iO]||'').trim():'',venue:iV>=0?String(r[iV]||'').trim():'',
+  const g={date,sport,level:levelOf(lvlSrc),start:(iT>=0&&pTime(r[iT],true))||'18:00',end:(iE>=0&&pTime(r[iE],true))||'',opponent:iO>=0?String(r[iO]||'').trim():'',venue:iV>=0?String(r[iV]||'').trim():'',
    tags:Object.keys(s.tags).filter(t=>tagSrc.toLowerCase().includes(t.toLowerCase())),tempF:iW>=0&&String(r[iW]).trim()?+r[iW]:null,rain:iR>=0?fit(r[iR],['none','light','heavy'],'none'):'none'};
-  g.id=gid(g);const old=S.games.find(x=>x.id===g.id);
+  if(g.end&&g.end<=g.start)g.end='';
+  const extra=team.split(' - ').slice(1).join(' ').replace(/^(middle school|ms|junior varsity|jv|varsity|freshman)\s*/i,'').trim();
+  if(extra)g.opponent=(g.opponent||'TBD')+' ('+extra+')';
+  g.id=gid({...g,team});const old=S.games.find(x=>x.id===g.id);
   list.push(old?{...old,...g,sales:old.sales,tags:g.tags.length?g.tags:old.tags,tempF:g.tempF??old.tempF,rain:iR>=0?g.rain:old.rain}:g)}
  try{const saved=await putGames(list);ui.schedMsg=`${saved.length} game${saved.length===1?'':'s'} saved.`+(bad?` ${bad} rows skipped (date not read).`:'')+(skipped?` ${skipped} rows skipped (sport not in Settings).`:'')}catch(e){fail(e)}
  render()}
@@ -191,7 +197,7 @@ function vPrep(){
  ${F.rows.map(r=>`<tr><td><div>${esc(r.it.name)}</div><div class="why">${esc(r.why)}</div></td><td class="n">${int(r.pred)}</td><td class="n big">${int(r.prep)}</td><td class="n hide-s">${int(+r.it.onHand||0)}</td><td class="n">${r.cases?r.cases+' case'+(r.cases>1?'s':''):'—'}</td><td class="n hide-s">${money(r.cost)}</td><td class="n hide-s">${money(r.rev)}</td>${past?`<td class="n">${int(+r.actual||0)}</td>`:''}
  <td><div class="conf"><div class="bar"><i style="width:${r.score}%;background:var(--${r.tier==='High'?'hi':r.tier==='Medium'?'md':'lo'})"></i></div>${r.score}% <span class="tier ${r.tier}">${r.tier}</span></div></td></tr>`).join('')}</tbody>
  <tfoot><tr><td>Total</td><td class="n">${int(T.pred)}</td><td class="n">${int(T.prep)}</td><td class="hide-s"></td><td></td><td class="n hide-s">${money(T.cost)}</td><td class="n hide-s">${money(T.rev)}</td>${past?`<td class="n">${int(T.act)}</td>`:''}<td></td></tr></tfoot></table></div></div>
- <p class="note">Prep adds a safety buffer by confidence (High +${st().buffer.High}%, Medium +${st().buffer.Medium}%, Low +${st().buffer.Low}%). Buy = full cases needed after what is on hand. Based on ${F.hist.length} past game${F.hist.length===1?'':'s'} with sales.</p>`}
+ <p class="note">Prep adds a safety buffer by confidence (High +${+st().buffer.High||0}%, Medium +${+st().buffer.Medium||0}%, Low +${+st().buffer.Low||0}%). Buy = full cases needed after what is on hand. Based on ${F.hist.length} past game${F.hist.length===1?'':'s'} with sales.</p>`}
 
 function vGames(){const all=sorted();
  return `<div class="head"><div><h1>Games</h1><p class="sub" style="margin:0">${all.length} games · ${all.filter(hasSales).length} with linked sales</p></div><button class="sec" id="wx-all" ${ui.busy?'disabled':''}>Fill weather for outdoor games</button></div>
@@ -210,7 +216,7 @@ function vGames(){const all=sorted();
  <td style="white-space:nowrap"><button class="ghost" data-open="${esc(g.id)}">Forecast</button><button class="ghost" data-del="${esc(g.id)}" style="color:var(--lo)">${ui.confirm===g.id?'Confirm delete':'Delete'}</button></td></tr>`}).join('')}</tbody></table></div>`:'<div class="empty">No games yet. Add one above or import a schedule.</div>'}</div>`}
 
 function vImport(){const unk=Object.entries(ui.unknown||{});
- return `<h1>Import</h1><p class="sub">Schedule first, then Square sales. Sales are linked to a game when sold from ${st().before} min before start to ${st().after} min after the end.</p>
+ return `<h1>Import</h1><p class="sub">Schedule first, then Square sales. Sales are linked to a game when sold from ${+st().before||0} min before start to ${+st().after||0} min after the end.</p>
  <div class="grid g2"><div class="panel"><h3>1. Game schedule</h3><p class="note" style="margin:0 0 12px">CSV columns: Date, Sport (or Team, e.g. "Soccer - Varsity Boys"), Level, Start (or Game Time), End, Opponent, Tags (or Title), Location. Only Date and Sport are required.</p>
  <label for="sf">Upload CSV</label><input id="sf" type="file" accept=".csv,text/csv">
  <label for="st" style="margin-top:12px">Or paste</label><textarea id="st" placeholder="Date,Team,Title,Opponent,Game Time
@@ -223,7 +229,7 @@ function vImport(){const unk=Object.entries(ui.unknown||{});
  <div class="row" style="margin-top:12px"><button id="remap">Save matches and re-run</button></div>`:''}</div></div>`}
 
 function vItems(){const L=ui.itemsDraft||S.items;
- return `<div class="head"><div><h1>Items</h1><p class="sub" style="margin:0">${L.length} items. Starting estimate = units you expect at a normal Varsity Football game before any sales history.</p></div><div class="row"><button class="sec" id="i-add">Add item</button>${ui.itemsDraft?'<button class="sec" id="i-cancel">Cancel</button>':''}<button id="i-save" ${ui.itemsDraft?'':'disabled'}>Save changes</button></div></div>
+ return `<div class="head"><div><h1>Items</h1><p class="sub" style="margin:0">${L.length} items. Starting estimate = units you expect at a normal Varsity Football game before any sales history.</p></div><div class="row"><button class="sec" id="i-add">Add item</button>${ui.itemsDraft?'<button class="sec" id="i-cancel">Cancel</button>':''}<button id="i-save">Save changes</button></div></div>
  <div class="panel" style="padding:8px"><div class="scroll"><table class="tbl"><thead><tr><th>Item</th><th>Type</th><th class="n">Case size</th><th class="n">Cost each</th><th class="n">Sell price</th><th class="n">Margin</th><th class="n">On hand</th><th class="n">Starting est.</th><th>Square names</th><th></th></tr></thead><tbody>
  ${L.map((it,i)=>`<tr><td><input data-i="${i}" data-f="name" value="${esc(it.name)}" style="min-width:180px" aria-label="Item name"></td><td><select data-i="${i}" data-f="cat" aria-label="Type">${Object.entries(CATS).map(([k,v])=>`<option value="${k}"${it.cat===k?' selected':''}>${v}</option>`).join('')}</select></td>
  ${['bulk','cost','price'].map(f=>`<td class="n"><input type="number" step="${f==='bulk'?1:.01}" min="0" data-i="${i}" data-f="${f}" value="${esc(it[f]??'')}" style="width:80px" aria-label="${f}"></td>`).join('')}
@@ -246,7 +252,12 @@ function vSettings(){const s=sDraft||st();const grp=(k,t)=>`<div class="panel"><
 /* ---------- render & routing ---------- */
 const VIEWS={prep:vPrep,games:vGames,import:vImport,items:vItems,settings:vSettings};
 let view='prep',sDraft=null;
+let pressing=false,pendingRender=false;
+addEventListener('pointerdown',()=>{pressing=true},true);
+const release=()=>{if(!pressing)return;pressing=false;if(pendingRender){pendingRender=false;setTimeout(render,0)}};
+addEventListener('click',()=>setTimeout(release,0),true);addEventListener('pointerup',()=>setTimeout(release,0),true);addEventListener('pointercancel',release,true);
 function render(){
+ if(pressing){pendingRender=true;return}
  for(const k in VIEWS){const el=$('#v-'+k);el.hidden=k!==view;if(k===view)el.innerHTML=VIEWS[k]()}
  document.querySelectorAll('#tabs a').forEach(a=>{if(a.getAttribute('href')==='#'+view)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')})}
 function route(){const h=location.hash.slice(1);view=VIEWS[h]?h:'prep';sDraft=null;render();scrollTo(0,0)}
@@ -265,7 +276,9 @@ document.addEventListener('change',async e=>{const t=e.target;
  else if(t.dataset.gr){const g=S.games.find(x=>x.id===t.dataset.gr);await putGame({...g,rain:t.value,weatherSource:'manual'})}
  else if(t.dataset.f){const it=draftItems()[+t.dataset.i],f=t.dataset.f;
   it[f]=f==='aliases'?t.value.split(',').map(x=>x.trim()).filter(Boolean):['name','cat'].includes(f)?t.value:(t.value===''?0:Math.max(0,+t.value));render()}
- else if(t.dataset.s){draftSettings()[t.dataset.s][t.dataset.k]=Math.max(0,+t.value||0)}
+ else if(t.dataset.s){const grp=t.dataset.s,min=['sports','levels','tags'].includes(grp)?.05:grp==='dur'?10:0;
+  if(t.value===''||!isFinite(+t.value)){t.value=draftSettings()[grp][t.dataset.k];return}
+  const v=Math.max(min,+t.value);t.value=v;draftSettings()[grp][t.dataset.k]=v}
  else if(t.id==='sf'&&t.files[0]){await importSchedule(csv(await t.files[0].text()));t.value=''}
  else if(t.id==='qf'&&t.files[0]){ui.lastSales=csv(await t.files[0].text());await importSales(ui.lastSales);t.value=''}
  }catch(err){fail(err)}});
@@ -278,7 +291,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  else if(b.id==='i-add'){draftItems().push({id:'i'+Date.now().toString(36),name:'New item',cat:'snack',bulk:24,cost:0,price:1,onHand:0,prior:10,aliases:[]});render()}
  else if(b.dataset.irm){draftItems().splice(+b.dataset.irm,1);render()}
  else if(b.id==='i-cancel'){ui.itemsDraft=null;render()}
- else if(b.id==='i-save'){await putItems(ui.itemsDraft);ui.itemsDraft=null;showBanner('');render()}
+ else if(b.id==='i-save'){if(!ui.itemsDraft)return showBanner('No changes to save.');await putItems(ui.itemsDraft);ui.itemsDraft=null;showBanner('Items saved.');render()}
  else if(b.dataset.indoor){const d=draftSettings();const s=new Set(d.indoor);s.has(b.dataset.indoor)?s.delete(b.dataset.indoor):s.add(b.dataset.indoor);d.indoor=[...s];b.setAttribute('aria-pressed',s.has(b.dataset.indoor))}
  else if(b.id==='s-save'){const d=draftSettings();d.before=Math.max(0,+$('#s-b').value||0);d.after=Math.max(0,+$('#s-a').value||0);
   const lat=parseFloat($('#l-a').value),lon=parseFloat($('#l-o').value);if(isFinite(lat)&&isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180)d.location={name:$('#l-n').value.trim(),lat,lon};

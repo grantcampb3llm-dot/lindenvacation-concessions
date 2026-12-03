@@ -44,16 +44,28 @@ catch (e) {
   console.log("Seeded new data file at", DATA_FILE);
 }
 db.items ??= []; db.games ??= {}; db.settings ??= null;
+// Older ids had no boys/girls part, so a boys and a girls game in the same slot collided.
+let migrated = 0;
+for (const [id, g] of Object.entries(db.games)) {
+  const m = /\((Boys|Girls)\b/i.exec(g.opponent || "");
+  if (m && !/_(boys|girls)$/.test(id) && !db.games[id + "_" + m[1].toLowerCase()]) { db.games[id + "_" + m[1].toLowerCase()] = g; delete db.games[id]; migrated++; }
+}
+if (migrated) fs.writeFileSync(DATA_FILE, JSON.stringify(db));
 
 let writing = Promise.resolve();
 function persist() {
   const snapshot = JSON.stringify(db);
-  writing = writing.then(async () => {
+  const p = writing.then(async () => {
     const tmp = DATA_FILE + "." + process.pid + ".tmp";
     await fsp.writeFile(tmp, snapshot);
     await fsp.rename(tmp, DATA_FILE);
-  }).catch(e => console.error("Save failed", e));
-  return writing;
+  });
+  writing = p.catch(() => {});
+  return p.catch(e => {
+    console.error("Save failed", e);
+    try { db = JSON.parse(fs.readFileSync(DATA_FILE, "utf8")); } catch {} // drop the unsaved change
+    throw Object.assign(new Error("Could not save to disk. Check the Railway volume."), { status: 500 });
+  });
 }
 
 /* ---------------- validation ---------------- */
@@ -92,6 +104,30 @@ function cleanItems(list) {
   })).filter(it => !seen.has(it.id) && seen.add(it.id));
 }
 
+const KEY_RE = /^[\w .&'\/()-]{1,40}$/;
+function numMap(o, min, max) {
+  const out = {};
+  if (!isObj(o)) return null;
+  for (const [k, v] of Object.entries(o)) if (KEY_RE.test(k) && k !== "__proto__" && Number.isFinite(+v)) out[k] = Math.min(max, Math.max(min, +v));
+  return Object.keys(out).length ? out : null;
+}
+function cleanSettings(s) {
+  if (!isObj(s)) return null;
+  const sports = numMap(s.sports, 0.05, 5), levels = numMap(s.levels, 0.05, 5), tags = numMap(s.tags, 0.05, 5);
+  const dur = numMap(s.dur, 10, 600), buffer = numMap(s.buffer, 0, 300);
+  if (!sports || !levels || !tags || !dur || !buffer) return null;
+  const out = {
+    sports, levels, tags, dur, buffer,
+    indoor: Array.isArray(s.indoor) ? s.indoor.filter(x => typeof x === "string" && KEY_RE.test(x)).slice(0, 50) : [],
+    before: Math.min(600, Math.max(0, num(s.before) ?? 60)), after: Math.min(600, Math.max(0, num(s.after) ?? 60)),
+  };
+  if (isObj(s.location)) {
+    const lat = num(s.location.lat), lon = num(s.location.lon);
+    if (lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) out.location = { lat, lon, name: str(s.location.name, 80) };
+  }
+  return out;
+}
+
 /* ---------------- auth ---------------- */
 const sign = v => crypto.createHmac("sha256", SECRET).update(v).digest("base64url");
 function makeToken() { const exp = String(Date.now() + SESSION_DAYS * 864e5); return exp + "." + sign(exp); }
@@ -106,25 +142,30 @@ function cookies(req) {
   const out = {};
   for (const part of (req.headers.cookie || "").split(";")) {
     const i = part.indexOf("="); if (i < 0) continue;
-    out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    const k = part.slice(0, i).trim(), v = part.slice(i + 1).trim();
+    try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
   }
   return out;
 }
 const authed = req => validToken(cookies(req).cf_auth);
-const clientIp = req => String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.socket.remoteAddress || "?";
+// Railway's edge appends the real client address to X-Forwarded-For, so trust only the last entry.
+const clientIp = req => String(req.headers["x-forwarded-for"] || "").split(",").map(s => s.trim()).filter(Boolean).pop() || req.socket.remoteAddress || "?";
 const isHttps = req => req.headers["x-forwarded-proto"] === "https";
 
-// Brute-force guard: 5 wrong codes per IP per 15 min, 30 wrong codes overall per 15 min.
+// Guard: each address gets 5 tries per 15 minutes. A try is counted before the code is checked,
+// so parallel requests cannot slip past, and a correct code clears that address's count.
+// When many addresses fail at once, every check is slowed down instead of locking everyone out.
 const fails = new Map(); let globalFails = [];
 const WINDOW = 15 * 60e3;
-function blocked(ip) {
+function takeAttempt(ip) {
   const now = Date.now();
   globalFails = globalFails.filter(t => now - t < WINDOW);
   const mine = (fails.get(ip) || []).filter(t => now - t < WINDOW);
-  fails.set(ip, mine);
-  return mine.length >= 5 || globalFails.length >= 30;
+  if (mine.length >= 5) { fails.set(ip, mine); return false; }
+  mine.push(now); fails.set(ip, mine); globalFails.push(now);
+  return true;
 }
-function noteFail(ip) { const now = Date.now(); fails.set(ip, [...(fails.get(ip) || []), now]); globalFails.push(now); }
+const loginDelay = () => new Promise(r => setTimeout(r, Math.min(5000, 300 + globalFails.length * 50)));
 setInterval(() => { const now = Date.now(); for (const [ip, l] of fails) if (!l.some(t => now - t < WINDOW)) fails.delete(ip); }, WINDOW).unref();
 function codeMatches(input) {
   const a = crypto.createHash("sha256").update(String(input)).digest();
@@ -190,7 +231,7 @@ async function weatherFor(date, start, end) {
   if (days > 15) return { error: "Forecast is only available up to 15 days ahead." };
   const base = days < -60 ? "https://archive-api.open-meteo.com/v1/archive" : "https://api.open-meteo.com/v1/forecast";
   const url = `${base}?latitude=${loc.lat}&longitude=${loc.lon}&start_date=${date}&end_date=${date}&hourly=temperature_2m,precipitation&temperature_unit=fahrenheit&precipitation_unit=inch&timezone=auto`;
-  const key = url + (days < 0 ? "" : ":" + Math.floor(Date.now() / 36e5));
+  const key = url + (days < -2 ? "" : ":" + Math.floor(Date.now() / 36e5));
   let j = wxCache.get(key);
   if (!j) {
     const r = await fetch(url, { signal: AbortSignal.timeout(10000) });
@@ -206,7 +247,9 @@ async function weatherFor(date, start, end) {
   if (!T.length) return { error: "No weather data for that date yet." };
   const tempF = Math.round(Math.max(...T));
   const precipIn = Math.round(P.reduce((a, b) => a + b, 0) * 100) / 100;
-  return { tempF, precipIn, rain: precipIn >= 0.25 ? "heavy" : precipIn >= 0.04 ? "light" : "none", source: days < 0 ? "observed" : "forecast", location: loc.name };
+  // Game end in UTC, from the location's own offset, decides observed vs forecast.
+  const endUtc = Date.parse(`${date}T${String(Math.min(23, eh)).padStart(2, "0")}:00:00Z`) - (j.utc_offset_seconds || 0) * 1000;
+  return { tempF, precipIn, rain: precipIn >= 0.25 ? "heavy" : precipIn >= 0.04 ? "light" : "none", source: endUtc < Date.now() ? "observed" : "forecast", location: loc.name };
 }
 
 /* ---------------- AI review ---------------- */
@@ -258,9 +301,10 @@ async function handle(req, res) {
     if (m === "POST") {
       if (!sameOrigin(req)) return send(res, 403, "Forbidden", "text/plain");
       const ip = clientIp(req);
-      if (blocked(ip)) return send(res, 429, loginPage("Too many wrong codes. Wait 15 minutes and try again."), "text/html; charset=utf-8");
       const code = new URLSearchParams(await readBody(req)).get("code") || "";
-      if (!codeMatches(code)) { noteFail(ip); return send(res, 401, loginPage("That code is not right."), "text/html; charset=utf-8"); }
+      if (!takeAttempt(ip)) return send(res, 429, loginPage("Too many wrong codes. Wait 15 minutes and try again."), "text/html; charset=utf-8");
+      await loginDelay();
+      if (!codeMatches(code)) return send(res, 401, loginPage("That code is not right."), "text/html; charset=utf-8");
       fails.delete(ip);
       const cookie = `cf_auth=${makeToken()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${isHttps(req) ? "; Secure" : ""}`;
       return send(res, 303, "", "text/plain", { Location: "/", "Set-Cookie": cookie });
@@ -293,8 +337,8 @@ async function handle(req, res) {
     db.items = list; await persist(); return send(res, 200, { items: list });
   }
   if (p === "/api/settings" && m === "PUT") {
-    const s = (await readJson(req)).settings;
-    if (!isObj(s) || JSON.stringify(s).length > 50000) return send(res, 400, { error: "Bad settings" });
+    const s = cleanSettings((await readJson(req)).settings);
+    if (!s) return send(res, 400, { error: "Those settings are not valid." });
     db.settings = s; await persist(); return send(res, 200, { settings: s });
   }
   if (p === "/api/games/batch" && m === "POST") {
