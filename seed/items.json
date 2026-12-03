@@ -1,0 +1,21 @@
+[
+ {"id":"gatorade","name":"Gatorade (20 oz)","cat":"hydration","bulk":24,"cost":0.75,"price":2,"onHand":0,"prior":60,"aliases":["Gatorade"]},
+ {"id":"water","name":"Water (16.9 oz)","cat":"hydration","bulk":40,"cost":0.11,"price":1,"onHand":0,"prior":120,"aliases":["Water"]},
+ {"id":"coke","name":"Coca-Cola (12 oz)","cat":"soda","bulk":35,"cost":0.56,"price":2,"onHand":0,"prior":70,"aliases":["Coke","Soda"]},
+ {"id":"propel","name":"Propel (16.9 oz)","cat":"hydration","bulk":24,"cost":0.65,"price":2,"onHand":0,"prior":25,"aliases":["Propel"]},
+ {"id":"motts","name":"Mott's Apple Juice (8 oz)","cat":"juice","bulk":24,"cost":0.54,"price":2,"onHand":0,"prior":20,"aliases":["Apple Juice","Motts"]},
+ {"id":"chocbar","name":"Chocolate Bar (full-size)","cat":"chocolate","bulk":30,"cost":1,"price":2,"onHand":0,"prior":30,"aliases":["Chocolate","Candy Bar"]},
+ {"id":"airheads","name":"Airheads Xtremes (2 oz)","cat":"candy","bulk":18,"cost":0.93,"price":3,"onHand":0,"prior":15,"aliases":["Airheads"]},
+ {"id":"nerds","name":"Nerds Gummy Clusters (3 oz)","cat":"candy","bulk":12,"cost":1.54,"price":3,"onHand":0,"prior":12,"aliases":["Nerds"]},
+ {"id":"skittles","name":"Skittles (full-size)","cat":"candy","bulk":30,"cost":1,"price":3,"onHand":0,"prior":20,"aliases":["Skittles"]},
+ {"id":"starburst","name":"Starburst (full-size)","cat":"candy","bulk":30,"cost":1,"price":2,"onHand":0,"prior":15,"aliases":["Starburst"]},
+ {"id":"sourpatch","name":"Sour Patch Kids (2 oz)","cat":"candy","bulk":24,"cost":1.08,"price":3,"onHand":0,"prior":18,"aliases":["Sour Patch"]},
+ {"id":"chips","name":"Frito-Lay Chips (variety)","cat":"salty","bulk":50,"cost":0.37,"price":1,"onHand":0,"prior":50,"aliases":["Chips"]},
+ {"id":"takis","name":"Takis Fuego (1 oz)","cat":"salty","bulk":46,"cost":0.33,"price":1,"onHand":0,"prior":40,"aliases":["Takis"]},
+ {"id":"cheetos","name":"Cheetos Crunchy (1 oz)","cat":"salty","bulk":50,"cost":0.38,"price":1,"onHand":0,"prior":30,"aliases":["Cheetos"]},
+ {"id":"pretzels","name":"Snyder's Mini Pretzels (1.5 oz)","cat":"salty","bulk":60,"cost":0.25,"price":1,"onHand":0,"prior":25,"aliases":["Pretzels"]},
+ {"id":"smartfood","name":"Smartfood Popcorn (0.625 oz)","cat":"salty","bulk":50,"cost":0.38,"price":1,"onHand":0,"prior":25,"aliases":["Popcorn","Smartfood"]},
+ {"id":"crackerjack","name":"Cracker Jack (1.25 oz)","cat":"snack","bulk":30,"cost":0.33,"price":1,"onHand":0,"prior":15,"aliases":["Cracker Jack"]},
+ {"id":"welchs","name":"Welch's Fruit Snacks (0.8 oz)","cat":"snack","bulk":90,"cost":0.15,"price":0.5,"onHand":0,"prior":30,"aliases":["Fruit Snacks","Welchs"]},
+ {"id":"granola","name":"Nature Valley Granola Bar","cat":"snack","bulk":48,"cost":0.31,"price":1,"onHand":0,"prior":15,"aliases":["Granola"]}
+]

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Concession Forecast</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<nav><div class="wrap"><div class="brand">Concession Forecast</div>
+<div class="tabs" id="tabs"><a href="#prep">Prep sheet</a><a href="#games">Games</a><a href="#import">Import</a><a href="#items">Items</a><a href="#settings">Settings</a></div>
+<form method="post" action="/logout"><button class="ghost" type="submit">Lock</button></form></div></nav>
+<main class="wrap">
+<div id="banner" class="banner" role="status" hidden></div>
+<section id="v-prep"><p class="sub">Loading…</p></section>
+<section id="v-games" hidden></section>
+<section id="v-import" hidden></section>
+<section id="v-items" hidden></section>
+<section id="v-settings" hidden></section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
